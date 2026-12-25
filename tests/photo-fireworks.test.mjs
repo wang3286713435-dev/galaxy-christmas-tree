@@ -5,6 +5,7 @@ import { Experience } from '../src/scene/Experience.js';
 import { TreeParticles } from '../src/scene/TreeParticles.js';
 import { THEMES } from '../src/config/themes.js';
 import { Controls } from '../src/ui/Controls.js';
+import { PRESET_PHOTOS } from '../src/config/presetPhotos.js';
 
 test('a single firework photo uses the center and most of the available viewport', () => {
   for (const [width, height] of [[1280, 720], [390, 844]]) {
@@ -276,49 +277,24 @@ test('unbound sparks have their own wider burst area and separate trail samples'
   show.dispose();
 });
 
-test('a photo show waits for the tree and ends the particle countdown at three seconds', () => {
-  let prepared = 0;
+test('a photo show starts immediately without any particle countdown', () => {
   let startArgs;
   const modes = [];
   globalThis.window = { matchMedia: () => ({ matches: false }) };
   const experience = Object.assign(Object.create(Experience.prototype), {
     mode: 'SCATTER',
     mobile: true,
-    countdownElapsed: null,
-    fireworkCountdown: false,
     photoWall: { items: [{ dataUrl: 'portrait' }] },
     photoFireworks: {
       hasPhotos: true,
       start(...args) { startArgs = args; return true; },
     },
-    treeParticles: { prepareCountdown: () => prepared++ },
-    setMode(mode) { this.mode = mode; modes.push(mode); this.cancelCountdown(); },
+    setMode(mode) { this.mode = mode; modes.push(mode); },
   });
   assert.equal(experience.startPhotoFireworks(), true);
   assert.deepEqual(startArgs, [['portrait'], false, true]);
-  assert.equal(experience.fireworkCountdown, true);
-  experience._advanceCountdown(0.8, false);
-  assert.equal(prepared, 0);
-  experience._advanceCountdown(0.1, true);
-  assert.equal(prepared, 1);
-  assert.equal(experience.countdownElapsed, 0);
-  for (const expected of [1, 2]) {
-    experience._advanceCountdown(1, true);
-    assert.equal(experience.countdownElapsed, expected);
-    assert.equal(experience.fireworkCountdown, true);
-  }
-  experience._advanceCountdown(1, true);
-  assert.equal(experience.countdownElapsed, null);
-  assert.equal(experience.fireworkCountdown, false);
   assert.deepEqual(modes, ['TREE']);
-
-  experience.photoFireworks.hasPhotos = false;
-  experience.startPhotoFireworks();
-  experience._advanceCountdown(0, true);
-  experience._advanceCountdown(3, true);
-  assert.equal(experience.fireworkCountdown, true);
-  experience._advanceCountdown(0.5, true);
-  assert.equal(experience.fireworkCountdown, false);
+  assert.equal(experience.fireworkCountdown, undefined);
 });
 
 test('the render path hides the tree during photo fireworks and restores it for posters and after the show', () => {
@@ -335,13 +311,15 @@ test('the render path hides the tree during photo fireworks and restores it for 
     ribbonMesh: { mesh: { visible: true } },
     treeParticles: new TreeParticles(THEMES.pinkGold),
     photoWall: { shouldRender: () => true },
-    photoFireworks: { hasPhotos: true, scene: { visible: true } },
-    fireworkCountdown: true,
+    photoFireworks: { hasPhotos: true, scene: { visible: false } },
+    introCompleted: true,
+    scatterFactor: 0.5,
   });
   experience._renderFrame();
   assert.equal(experience.treeParticles.starPoints.visible, true);
 
-  experience.fireworkCountdown = false;
+  experience.scatterFactor = 0;
+  experience.photoFireworks.scene.visible = true;
   scenes.length = 0;
   experience._renderFrame();
   assert.equal(experience.treeParticles.starPoints.visible, false);
@@ -363,15 +341,44 @@ test('the render path hides the tree during photo fireworks and restores it for 
   experience.treeParticles.dispose();
 });
 
-test('clearing the opening blessing leaves the photo countdown scheduled', () => {
-  let cancelled = 0;
-  const experience = { fireworkCountdown: true, cancelCountdown: () => cancelled++ };
+test('clearing the opening blessing stops poetry without touching countdown state', () => {
   const controls = Object.assign(Object.create(Controls.prototype), {
-    experience, finale: { cancel() {} }, poetryRunId: 0, poetryTimers: [],
+    experience: { photoFireworks: { playing: false } },
+    finale: { cancel() {} },
+    openingPlaying: true,
+    poetryRunId: 0,
+    poetryTimers: [],
   });
   controls.cancelIntroPoetry();
-  assert.equal(cancelled, 0);
-  experience.fireworkCountdown = false;
-  controls.cancelIntroPoetry();
-  assert.equal(cancelled, 1);
+  assert.equal(controls.openingPlaying, false);
+  assert.equal(controls.poetryRunId, 1);
+});
+
+test('loads built-in preset photos and respects dismissed presets', async (t) => {
+  const store = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+  };
+  t.after(() => { delete globalThis.localStorage; });
+
+  const added = [];
+  const controls = Object.assign(Object.create(Controls.prototype), {
+    photoStore: { async init() {}, async getAll() { return [{ id: 'custom-1', dataUrl: 'data:image/jpeg;base64,abc' }]; } },
+    experience: { photoWall: { addPhoto(item) { added.push(item); } } },
+    refreshPhotoUI() {},
+  });
+  await controls._loadStoredPhotos();
+  assert.equal(added.length, PRESET_PHOTOS.length + 1);
+  assert.equal(added[0].id, PRESET_PHOTOS[0].id);
+  assert.equal(added.at(-1).id, 'custom-1');
+
+  const dismissedIds = [PRESET_PHOTOS[1].id, PRESET_PHOTOS[3].id];
+  controls._saveDismissedPresets(new Set(dismissedIds));
+  added.length = 0;
+  await controls._loadStoredPhotos();
+  assert.deepEqual(
+    added.map((item) => item.id),
+    [...PRESET_PHOTOS.filter((p) => !dismissedIds.includes(p.id)).map((p) => p.id), 'custom-1']
+  );
 });

@@ -296,10 +296,10 @@ export class PhotoWall {
 
     for (let i = 0; i < total; i++) {
       const item = this.items[i];
-      // 树形挂件布局：沿外层螺旋轮廓均匀攀升，避开底座与顶星
-      const t = total === 1 ? 0.44 : 0.16 + (i / (total - 1)) * 0.62;
+      // 树形挂件布局：沿外层螺旋轮廓均匀攀升，像彩球一样挂在树身外沿，避开底座与顶星
+      const t = total === 1 ? 0.44 : 0.14 + (i / (total - 1)) * 0.64;
       const [r0, , y0] = helixPoint(t);
-      const r = r0 * 1.15 + 0.18;
+      const r = r0 * 1.06 + 0.16;
       const a = i * GOLDEN_ANGLE + 0.5;
       item.treeBase.set(r * Math.cos(a), y0, r * Math.sin(a));
 
@@ -452,7 +452,7 @@ export class PhotoWall {
 
     const morph = smoothstep(0.0, 1.0, scatterFactor);
     const scatterReveal = smoothstep(0.18, 0.72, scatterFactor);
-    const spinTree = elapsed * 0.065;
+    const spinTree = elapsed * 0.045;
     const cosT = Math.cos(spinTree);
     const sinT = Math.sin(spinTree);
     const spinScatter = elapsed * 0.025;
@@ -465,26 +465,37 @@ export class PhotoWall {
     const tanHalfFov = Math.tan(fovRad * 0.5);
     let maxOpacity = 0;
     this._sortList.length = 0;
-    const galleryScale = (0.05 + 1.15 * scatterReveal) * introReveal
+    const treeScale = 0.62 * introReveal
+      * Math.min(1, 0.84 + camera.aspect * 0.16)
+      * clamp(Math.sqrt(10 / this.items.length), 0.62, 1);
+    const scatterScale = 1.20 * introReveal
       * Math.min(1, 0.80 + camera.aspect * 0.20)
       * clamp(Math.sqrt(14 / this.items.length), 0.76, 1);
+    const galleryScale = THREE.MathUtils.lerp(treeScale, scatterScale, scatterReveal);
 
     for (const item of this.items) {
       const tx = item.treeBase.x * cosT - item.treeBase.z * sinT;
       const tz = item.treeBase.x * sinT + item.treeBase.z * cosT;
       const floatPhase = elapsed * 0.65 + item.phase;
+      const ty = item.treeBase.y + Math.sin(floatPhase) * 0.05;
       const sx = item.scatterBase.x * cosS - item.scatterBase.z * sinS + Math.cos(floatPhase * 0.73) * 0.18;
       const sz = item.scatterBase.x * sinS + item.scatterBase.z * cosS;
       const sy = item.scatterBase.y + Math.sin(floatPhase) * 0.20;
-      item.targetPos.set(tx + (sx - tx) * morph, item.treeBase.y + (sy - item.treeBase.y) * morph, tz + (sz - tz) * morph);
+      item.targetPos.set(tx + (sx - tx) * morph, ty + (sy - ty) * morph, tz + (sz - tz) * morph);
     }
     if (scatterReveal > 0.01) this._spaceCards(camera, morph, galleryScale, tanHalfFov);
 
     for (const item of this.items) {
       const isFocused = mode === 'FOCUS' && item.id === focusedId;
-      const isHovered = mode === 'SCATTER' && item.id === hoveredId;
+      const isHovered = mode !== 'FOCUS' && item.id === hoveredId;
       const targetScale = isFocused ? 1 : galleryScale;
-      const targetOpacity = isFocused ? 1 : (mode === 'FOCUS' ? 0.16 : 1) * scatterReveal * introReveal;
+      let treeDepthFade = 1;
+      if (morph < 0.99) {
+        const itemDepth = -this._projVec.copy(item.targetPos).applyMatrix4(camera.matrixWorldInverse).z;
+        const centerDepth = -this._projVec.set(0, item.targetPos.y, 0).applyMatrix4(camera.matrixWorldInverse).z;
+        treeDepthFade = THREE.MathUtils.lerp(1 - 0.28 * smoothstep(0.2, 3.2, itemDepth - centerDepth), 1, morph);
+      }
+      const targetOpacity = isFocused ? 1 : (mode === 'FOCUS' ? 0.16 : treeDepthFade) * introReveal;
       const targetPos = this._targetPos.copy(item.targetPos);
 
       if (isFocused) {

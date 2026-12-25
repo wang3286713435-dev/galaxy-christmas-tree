@@ -1,4 +1,5 @@
 import { THEMES, THEME_ORDER } from '../config/themes.js';
+import { PRESET_PHOTOS } from '../config/presetPhotos.js';
 import { normalizeImageFile } from '../storage/PhotoStore.js';
 import { MAX_SHARE_PHOTOS, treeShareUrl } from '../storage/TreeShare.js';
 import { TreeShareDialog } from './TreeShareDialog.js';
@@ -12,6 +13,7 @@ import {
 
 const GREETING_STORAGE_KEY = 'galaxy_tree_greeting';
 const BLESSING_STORAGE_KEY = 'galaxy_tree_blessing';
+const DISMISSED_PRESETS_KEY = 'galaxy_tree_dismissed_presets';
 const DEFAULT_GREETING = 'Merry Christmas';
 
 const DEFAULT_BLESSING = {
@@ -279,7 +281,6 @@ export class Controls {
       this._finaleFireworksActive = false;
       this._syncFireworksAudioDuck();
     }
-    if (!this.experience.fireworkCountdown) this.experience.cancelCountdown();
     this._clearIntroPoetry();
     this._setOpeningPlaying(false);
   }
@@ -553,11 +554,32 @@ export class Controls {
     this.finale.play(this.blessing, complete, { standalone: true });
   }
 
+  _loadDismissedPresets() {
+    try {
+      const raw = localStorage.getItem(DISMISSED_PRESETS_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return new Set(Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'string') : []);
+    } catch {
+      return new Set();
+    }
+  }
+
+  _saveDismissedPresets(set) {
+    try {
+      localStorage.setItem(DISMISSED_PRESETS_KEY, JSON.stringify([...set]));
+    } catch {
+      // 忽略本地存储异常
+    }
+  }
+
   async _loadStoredPhotos() {
     if (!this.photoStore) return;
     await this.photoStore.init();
+    const dismissed = this._loadDismissedPresets();
+    const presets = PRESET_PHOTOS.filter((item) => !dismissed.has(item.id));
     const list = await this.photoStore.getAll();
-    for (const item of list) {
+    const combined = [...presets, ...list].slice(0, MAX_SHARE_PHOTOS);
+    for (const item of combined) {
       this.experience.photoWall.addPhoto(item);
     }
     this.refreshPhotoUI();
@@ -621,6 +643,11 @@ export class Controls {
       del.title = '删除照片';
       del.addEventListener('click', async (e) => {
         e.stopPropagation();
+        if (PRESET_PHOTOS.some((preset) => preset.id === item.id)) {
+          const dismissed = this._loadDismissedPresets();
+          dismissed.add(item.id);
+          this._saveDismissedPresets(dismissed);
+        }
         await this.photoStore?.remove(item.id);
         this.experience.photoWall.removePhoto(item.id);
         if (this.experience.focusedPhotoId === item.id) {
@@ -967,6 +994,9 @@ export class Controls {
     });
 
     this.btnPhotoClear?.addEventListener('click', async () => {
+      const dismissed = this._loadDismissedPresets();
+      for (const preset of PRESET_PHOTOS) dismissed.add(preset.id);
+      this._saveDismissedPresets(dismissed);
       await this.photoStore?.clear();
       this.experience.photoWall.clear();
       if (this.experience.mode === 'FOCUS') {

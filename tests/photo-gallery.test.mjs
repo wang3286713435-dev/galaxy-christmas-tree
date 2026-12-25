@@ -29,7 +29,7 @@ const ctx = new Proxy({}, {
 globalThis.document = { createElement: () => ({ getContext: () => ctx }) };
 globalThis.Image = class {};
 
-test('a completed fireworks show scatters the scene while a cancelled or failed show keeps its mode', async (t) => {
+test('a completed fireworks show gathers back into the tree while a cancelled or failed show keeps its mode', async (t) => {
   let finishPlain;
   const events = [];
   const experience = Object.assign(Object.create(Experience.prototype), {
@@ -52,24 +52,25 @@ test('a completed fireworks show scatters the scene while a cancelled or failed 
   show.start([]);
   show.update(0.1, true, 390, 844);
   finishPlain();
-  assert.equal(experience.mode, 'SCATTER');
+  assert.equal(experience.mode, 'TREE');
 
-  experience.setMode('TREE');
+  experience.setMode('SCATTER');
   show.start([]);
   show.update(0.1, true, 390, 844);
   show.stop();
   finishPlain();
-  assert.equal(experience.mode, 'TREE');
+  assert.equal(experience.mode, 'SCATTER');
 
   show.decode = async (photo) => {
     if (photo === 'bad') throw new Error('Unreadable photo');
     return sampleFireworkImage(new Uint8ClampedArray([180, 120, 90, 255]), 1, 1);
   };
+  experience.setMode('TREE');
   show.start(['valid', 'bad']);
   await new Promise(resolve => setImmediate(resolve));
   show.update(5, true, 390, 844);
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(experience.mode, 'SCATTER');
+  assert.equal(experience.mode, 'TREE');
   assert.equal(experience.scatterFactor, 1);
   assert.deepEqual(events.at(-1), [false, false]);
 
@@ -78,6 +79,25 @@ test('a completed fireworks show scatters the scene while a cancelled or failed 
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(experience.mode, 'TREE');
   assert.deepEqual(events.at(-1), [false, true]);
+});
+
+test('photos remain visible as clickable baubles on the tree when gathered in TREE mode', () => {
+  const { wall, camera } = gallery();
+  for (let i = 0; i < 5; i++) wall.addPhoto({ id: 'bauble-' + i, dataUrl: '' });
+  for (let i = 0; i < 90; i++) wall.update(1 / 60, 4 + i / 60, camera, 'TREE', null, 0, 1);
+  assert.equal(wall.shouldRender(), true);
+  assert.equal(wall.anyOpacityVisible, true);
+  for (const item of wall.items) {
+    assert.equal(item.cardGroup.visible, true);
+    assert.ok(item.currentOpacity >= 0.7, `expected bauble opacity >= 0.7, got ${item.currentOpacity}`);
+    assert.ok(item.cardGroup.scale.x >= 0.4 && item.cardGroup.scale.x <= 0.75);
+  }
+  const frontItem = wall.items.reduce((best, item) =>
+    item.cardGroup.position.z > best.cardGroup.position.z ? item : best
+  );
+  const point = frontItem.cardGroup.position.clone().project(camera);
+  assert.equal(wall.pickAtScreenPoint(camera, point.x, point.y, 720, 4), frontItem.id);
+  wall.dispose();
 });
 
 test('the star masks photos behind its body and keeps photos in front selectable', () => {
